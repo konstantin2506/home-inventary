@@ -25,3 +25,17 @@
 - `item_links`: `BUNDLE_ACCESSORY` / `COMPATIBLE_PART`, удаляются вместе с вещью
 - Триггеры: `storage_units_guard` (та же комната, без циклов), `items_guard`
   (комната берётся из места, `power_unit_id` только на `POWER_STRIP`), `set_updated_at`
+
+## API: комнаты и места хранения (Этап 2)
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET/POST | `/api/rooms` | список (со счётчиками) / создать |
+| GET/PUT/DELETE | `/api/rooms/{id}` | получить / изменить / удалить |
+| GET | `/api/rooms/{id}/delete-impact` | что затронет удаление |
+| GET | `/api/rooms/{roomId}/storage-tree` | дерево мест комнаты |
+| POST | `/api/rooms/{roomId}/storage-units` | создать место (`parentId` — вложенное) |
+| GET/PUT/DELETE | `/api/storage-units/{id}` | получить / изменить / удалить (вложенные каскадом) |
+| POST | `/api/storage-units/{id}/move` | перенести (`{"parentId": null}` — в корень) |
+| GET | `/api/storage-units/{id}/delete-impact` | сколько мест и вещей затронет удаление |
+
+Сервисы описаны интерфейсами (`RoomService`, `StorageUnitService`), контроллеры зависят только от них.
