@@ -18,3 +18,10 @@
 - `web/` — REST-контроллеры
 - `db/migration/` — миграции Flyway (Hibernate только валидирует схему)
 - `static/` — фронтенд на Vanilla JS (роутинг по хэшу)
+
+## Схема БД (V2)
+- `rooms` → `storage_units` (дерево через `parent_id`, ON DELETE CASCADE)
+- `items`: `room_id`, `storage_unit_id`, `power_unit_id` — все ON DELETE SET NULL (вещь не пропадает)
+- `item_links`: `BUNDLE_ACCESSORY` / `COMPATIBLE_PART`, удаляются вместе с вещью
+- Триггеры: `storage_units_guard` (та же комната, без циклов), `items_guard`
+  (комната берётся из места, `power_unit_id` только на `POWER_STRIP`), `set_updated_at`
