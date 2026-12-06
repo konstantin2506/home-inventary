@@ -39,3 +39,14 @@
 | GET | `/api/storage-units/{id}/delete-impact` | сколько мест и вещей затронет удаление |
 
 Сервисы описаны интерфейсами (`RoomService`, `StorageUnitService`), контроллеры зависят только от них.
+
+## API: вещи (Этап 3)
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/api/items?roomId&storageUnitId&category&status&unplaced&includeArchived&page&size&sort` | список, по умолчанию без `ARCHIVED` |
+| GET/PUT/DELETE | `/api/items/{id}` | карточка / изменить / удалить |
+| POST | `/api/items` | создать (размеры в мм, мощность в Вт, цена в ₽, `specs` — объект «параметр → значение») |
+| POST | `/api/items/{id}/status` | сменить статус (`BROKEN`/`ARCHIVED` снимают питание; полный сценарий — Этап 4) |
+| POST | `/api/items/{id}/place` | положить в место (`{"storageUnitId": null}` — убрать из места) |
+
+Комната вещи всегда берётся из выбранного места хранения. `power_unit_id` принимает только места типа `POWER_STRIP`.

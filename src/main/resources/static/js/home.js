@@ -37,6 +37,7 @@ async function renderHome(el) {
       : '<p class="muted">Мест хранения пока нет.</p>';
   }));
 
+  await renderUnplaced(el);
   el.onclick = e => onHomeClick(e, el);
 }
 
@@ -52,7 +53,7 @@ function roomCardHtml(r) {
     <div class="room-head">
       <div>
         <h3>${esc(r.name)}</h3>
-        <span class="muted">мест: ${r.storageUnitCount} · вещей: ${r.itemCount}` +
+        <span class="muted">мест: ${r.storageUnitCount} · <a href="#/items?roomId=${r.id}">вещей: ${r.itemCount}</a>` +
         `${r.roomMaxPowerWatts ? ` · лимит сети: ${r.roomMaxPowerWatts} Вт` : ''}</span>
       </div>
       <div class="node-actions">
@@ -95,6 +96,7 @@ async function onHomeClick(e, el) {
     case 'unit-edit': return unitForm({ unit: home.units.get(id) }, reload);
     case 'unit-move': return moveUnit(home.units.get(id), reload);
     case 'unit-del':  return deleteUnit(home.units.get(id), reload);
+    case 'item-place': return placeItem(id, reload);
   }
 }
 
@@ -183,4 +185,34 @@ async function deleteUnit(unit, reload) {
   await api.del(`/storage-units/${unit.id}`);
   toast('Место удалено');
   reload();
+}
+
+// Раздел «Без места»: вещи, у которых нет места хранения.
+async function renderUnplaced(el) {
+  const data = await api.get('/items?unplaced=true&size=10');
+  if (!data.totalElements) return;
+  el.insertAdjacentHTML('beforeend', `<section class="card">
+    <h3>Без места (${data.totalElements})</h3>
+    <p class="muted">Эти вещи остались без места хранения. Разложите их заново.</p>
+    <ul class="plain">${data.content.map(i => `<li class="node">
+      <span><a href="#/item/${i.id}">${esc(i.name)}</a> <span class="muted">${esc(i.roomName || '')}</span></span>
+      <button class="btn" data-act="item-place" data-id="${i.id}">Положить…</button></li>`).join('')}</ul>
+    ${data.totalElements > data.content.length ? '<a href="#/items?unplaced=1">Показать все →</a>' : ''}
+  </section>`);
+}
+
+async function placeItem(itemId, reload) {
+  const places = await loadPlaces();
+  if (!places.units.length) { toast('Сначала создайте место хранения', true); return; }
+  formModal({
+    title: 'Куда положить?',
+    fields: [{ name: 'storageUnitId', label: 'Место хранения', type: 'select', value: '',
+      options: places.units.map(u => ({ value: u.id, label: placeLabel(u) })) }],
+    submitText: 'Положить',
+    onSubmit: async v => {
+      await api.post(`/items/${itemId}/place`, { storageUnitId: v.storageUnitId });
+      toast('Вещь размещена');
+      reload();
+    },
+  });
 }

@@ -12,6 +12,8 @@ public interface StorageUnitRepository extends JpaRepository<StorageUnit, UUID> 
 
     List<StorageUnit> findByRoomIdOrderByNameAsc(UUID roomId);
 
+    List<StorageUnit> findByRoomIdIn(Collection<UUID> roomIds);
+
     /** id самого места и всех вложенных в него (любой глубины). */
     @Query(nativeQuery = true, value = """
             with recursive sub as (
