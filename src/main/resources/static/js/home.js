@@ -25,6 +25,7 @@ async function renderHome(el) {
 
   el.innerHTML =
     '<div class="page-head"><h2>Квартира</h2><button class="btn primary" data-act="room-add">+ Комната</button></div>' +
+    '<div id="dash" class="dash-grid"></div>' +
     (rooms.length ? rooms.map(roomCardHtml).join('')
       : '<div class="card muted">Комнат пока нет. Добавьте первую: Кухня, Ванная, Кабинет…</div>');
 
@@ -38,6 +39,8 @@ async function renderHome(el) {
   }));
 
   await renderUnplaced(el);
+  await renderDashboard(el);
+  bindElectrics(el);
   el.onclick = e => onHomeClick(e, el);
 }
 
@@ -63,6 +66,8 @@ function roomCardHtml(r) {
       </div>
     </div>
     <div data-tree="${r.id}"><p class="muted">Загрузка…</p></div>
+    <details class="electrics" data-electrics="${r.id}"><summary>⚡ Электрика</summary>
+      <div class="electrics-body muted">Загрузка…</div></details>
   </section>`;
 }
 
@@ -71,9 +76,11 @@ function nodeHtml(n, roomId) {
   if (n.maxPowerWatts) meta.push(`до ${n.maxPowerWatts} Вт`);
   if (n.itemCount) meta.push(`вещей: ${n.itemCount}`);
   return `<li><div class="node">
-    <span>${typeIcon(n.type)} <b>${esc(n.name)}</b>
+    <span>${typeIcon(n.type)} <a href="#/place/${n.id}"><b>${esc(n.name)}</b></a>
       <span class="muted">${esc(meta.join(' · '))}${n.note ? ' — ' + esc(n.note) : ''}</span></span>
     <span class="node-actions">
+      ${n.type === 'POWER_STRIP' ? `<button class="btn primary" data-act="connect" data-id="${n.id}">Подключить</button>` : ''}
+      <a class="btn" href="#/add?place=${n.id}">+ Вещь</a>
       <button class="icon-btn" title="Добавить вложенное место" data-act="unit-add" data-room="${roomId}" data-id="${n.id}">+</button>
       <button class="icon-btn" title="Изменить" data-act="unit-edit" data-id="${n.id}">✎</button>
       <button class="icon-btn" title="Переместить" data-act="unit-move" data-id="${n.id}">↔</button>
@@ -96,6 +103,7 @@ async function onHomeClick(e, el) {
     case 'unit-edit': return unitForm({ unit: home.units.get(id) }, reload);
     case 'unit-move': return moveUnit(home.units.get(id), reload);
     case 'unit-del':  return deleteUnit(home.units.get(id), reload);
+    case 'connect': return connectToNode(home.units.get(id), reload);
     case 'item-place': return placeItem(id, reload);
   }
 }

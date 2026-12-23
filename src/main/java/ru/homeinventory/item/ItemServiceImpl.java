@@ -27,11 +27,14 @@ public class ItemServiceImpl implements ItemService {
     private final ItemRepository items;
     private final StorageUnitRepository units;
     private final RoomRepository rooms;
+    private final RetirementService retirement;
 
-    public ItemServiceImpl(ItemRepository items, StorageUnitRepository units, RoomRepository rooms) {
+    public ItemServiceImpl(ItemRepository items, StorageUnitRepository units, RoomRepository rooms,
+                           RetirementService retirement) {
         this.items = items;
         this.units = units;
         this.rooms = rooms;
+        this.retirement = retirement;
     }
 
     @Override
@@ -49,6 +52,17 @@ public class ItemServiceImpl implements ItemService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<ItemResponse> getAll(Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<Item> found = new ArrayList<>(items.findAllById(ids));
+        found.sort(Comparator.comparing(Item::getName, String.CASE_INSENSITIVE_ORDER));
+        return toResponses(found);
+    }
+
+    @Override
     public ItemResponse create(ItemRequest request) {
         Item item = new Item();
         apply(item, request, true);
@@ -58,6 +72,9 @@ public class ItemServiceImpl implements ItemService {
     @Override
     public ItemResponse update(UUID id, ItemRequest request) {
         Item item = find(id);
+        if (request.status() != null && request.status().isOutOfService() && !item.getStatus().isOutOfService()) {
+            throw new BadRequestException("Чтобы отметить вещь сломанной или списанной, используйте «Сломался / Списать»");
+        }
         apply(item, request, false);
         return toResponse(items.saveAndFlush(item));
     }
@@ -65,11 +82,30 @@ public class ItemServiceImpl implements ItemService {
     @Override
     public ItemResponse changeStatus(UUID id, ItemStatus status) {
         Item item = find(id);
+        if (status.isOutOfService() && !item.getStatus().isOutOfService()) {
+            return retire(id, status).item();
+        }
         item.setStatus(status);
         if (status.isOutOfService()) {
             item.setPowerUnitId(null);
         }
         return toResponse(items.saveAndFlush(item));
+    }
+
+    @Override
+    public RetireResult retire(UUID id, ItemStatus target) {
+        if (!target.isOutOfService()) {
+            throw new BadRequestException("Списать можно только в статус «Сломано» или «Списано»");
+        }
+        Item item = find(id);
+        RetirementOutcome outcome = item.getStatus().isOutOfService()
+                ? new RetirementOutcome(List.of(), List.of())   // зависимые уже освобождены
+                : retirement.releaseDependents(item);
+        item.setStatus(target);
+        item.setPowerUnitId(null);
+        Item saved = items.saveAndFlush(item);
+        return new RetireResult(toResponse(saved),
+                toResponses(outcome.releasedAccessories()), toResponses(outcome.spareParts()));
     }
 
     @Override
@@ -87,9 +123,14 @@ public class ItemServiceImpl implements ItemService {
     }
 
     @Override
-    public void delete(UUID id) {
-        items.delete(find(id));
+    public ItemDeleteResult delete(UUID id) {
+        Item item = find(id);
+        RetirementOutcome outcome = retirement.releaseDependents(item);
+        ItemDeleteResult result = new ItemDeleteResult(
+                toResponses(outcome.releasedAccessories()), toResponses(outcome.spareParts()));
+        items.delete(item);
         items.flush();
+        return result;
     }
 
     // ------------------------------------------------------------------ helpers

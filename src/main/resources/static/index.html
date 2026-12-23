@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Домашний инвентарь</title>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/theme.css">
 </head>
 <body>
   <header class="topbar">
@@ -13,8 +14,10 @@
       <a href="#/">Квартира</a>
       <a href="#/items">Вещи</a>
       <a href="#/add">Добавить</a>
+      <a href="#/backup">Копия</a>
       <a href="#/search">Поиск</a>
     </nav>
+    <form id="search-form" class="search-form"><input id="q" type="search" placeholder="Поиск: GU10, 35 мм, HEPA…" autocomplete="off"></form>
   </header>
   <main id="app"></main>
   <dialog id="modal"><form></form></dialog>
@@ -22,7 +25,15 @@
   <script src="js/api.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/home.js"></script>
+  <script src="js/compat.js"></script>
   <script src="js/items.js"></script>
+  <script src="js/electrics.js"></script>
+  <script src="js/dashboard.js"></script>
+  <script src="js/search.js"></script>
+  <script src="js/import.js"></script>
+  <script src="js/place.js"></script>
+  <script src="js/care.js"></script>
+  <script src="js/group.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

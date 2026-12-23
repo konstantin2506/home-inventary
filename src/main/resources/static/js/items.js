@@ -49,7 +49,7 @@ async function loadPlaces() {
     const walk = (nodes, path) => {
       for (const n of nodes) {
         const p = [...path, n.name];
-        units.push({ id: n.id, roomId: r.id, roomName: r.name, type: n.type, name: n.name, path: p.join(' › ') });
+        units.push({ id: n.id, roomId: r.id, roomName: r.name, type: n.type, name: n.name, path: p.join(' › '), note: n.note, max: n.maxPowerWatts });
         walk(n.children, p);
       }
     };
@@ -67,14 +67,10 @@ async function renderItemsPage(el, q) {
     roomId: q.get('roomId') || '', category: q.get('category') || '', status: q.get('status') || '',
     unplaced: q.get('unplaced') === '1', archived: q.get('archived') === '1',
   };
-  const page = Number(q.get('page') || 0);
-  const p = new URLSearchParams({ page, size: 20 });
-  if (f.roomId) p.set('roomId', f.roomId);
-  if (f.category) p.set('category', f.category);
-  if (f.status) p.set('status', f.status);
-  if (f.unplaced) p.set('unplaced', 'true');
-  if (f.archived) p.set('includeArchived', 'true');
-  const data = await api.get('/items?' + p);
+  const match = i => (!f.roomId || i.roomId === f.roomId) && (!f.category || i.category === f.category)
+    && (!f.status || i.status === f.status) && (!f.unplaced || !i.storageUnitId)
+    && (f.archived || f.status === 'ARCHIVED' || i.status !== 'ARCHIVED');
+  const groups = groupItems(await allItems('&includeArchived=true')).filter(g => g.some(match));
 
   const opts = (list, sel, all) => `<option value="">${all}</option>` +
     list.map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
@@ -88,22 +84,16 @@ async function renderItemsPage(el, q) {
       <label class="check"><input type="checkbox" data-f="unplaced"${f.unplaced ? ' checked' : ''}> Без места</label>
       <label class="check"><input type="checkbox" data-f="archived"${f.archived ? ' checked' : ''}> Показывать списанные</label>
     </div>
-    <div class="card">${data.content.length ? `
-      <table class="table"><thead><tr><th>Вещь</th><th>Категория</th><th>Статус</th><th>Где лежит</th><th>Мощность</th></tr></thead><tbody>
-      ${data.content.map(i => `<tr>
-        <td><a href="#/item/${i.id}">${esc(i.name)}</a><div class="muted">${esc(itemTitle(i))}</div></td>
-        <td>${esc(catLabel(i.category))}</td><td>${badge(i.status)}</td>
-        <td>${esc(itemPlace(i)) || '<span class="muted">без места</span>'}</td>
-        <td>${i.powerWatts != null ? i.powerWatts + ' Вт' : ''}</td></tr>`).join('')}
-      </tbody></table>` : '<p class="muted">Ничего не найдено.</p>'}
-      <div class="pager">
-        <span class="muted">Всего: ${data.totalElements}</span>
-        ${data.totalPages > 1 ? `<span>
-          <button class="btn" data-page="${page - 1}"${page <= 0 ? ' disabled' : ''}>←</button>
-          ${page + 1} / ${data.totalPages}
-          <button class="btn" data-page="${page + 1}"${page + 1 >= data.totalPages ? ' disabled' : ''}>→</button></span>` : ''}
-      </div>
-    </div>`;
+    <div class="card">${groups.length ? `
+      <table class="table"><thead><tr><th>Вещь</th><th>Категория</th><th>Сколько и в каком статусе</th><th>Где лежит</th></tr></thead><tbody>
+      ${groups.map(g => {
+        const i = g.find(match);
+        const places = [...new Set(g.filter(u => u.status !== 'ARCHIVED').map(u => itemPlace(u) || 'без места'))];
+        return `<tr><td><a href="#/${g.length > 1 ? 'group' : 'item'}/${i.id}">${esc(i.name)}</a>${g.length > 1 ? ` <b>× ${g.length}</b>` : ''}
+          <div class="muted">${esc(itemTitle(i))}</div></td><td>${esc(catLabel(i.category))}</td>
+          <td>${countsHtml(g)}</td><td>${esc(places.join('; '))}</td></tr>`;
+      }).join('')}
+      </tbody></table>` : '<p class="muted">Ничего не найдено.</p>'}</div>`;
 
   const go = extra => {
     const n = new URLSearchParams();
@@ -115,22 +105,61 @@ async function renderItemsPage(el, q) {
     location.hash = '#/items' + (n.toString() ? '?' + n : '');
   };
   el.querySelectorAll('[data-f]').forEach(c => (c.onchange = () => go()));
-  el.querySelectorAll('[data-page]').forEach(b => (b.onclick = () => go({ page: b.dataset.page })));
 }
 
 // ------------------------------------------------------------------ карточка
 
+const isOut = s => s === 'BROKEN' || s === 'ARCHIVED';
+const LINK_LABELS = { BUNDLE_ACCESSORY: 'Комплектный аксессуар', COMPATIBLE_PART: 'Совместимый расходник/деталь' };
+
+function briefSpecs(specs) {
+  return Object.entries(specs || {}).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(', ');
+}
+
+function linkListHtml(list, empty, kind, specs) {
+  if (!list.length) return `<p class="muted">${esc(empty)}</p>`;
+  return `<ul class="plain">${list.map(l => `<li class="node">
+    <span>${kind === 'usedBy' ? esc(LINK_LABELS[l.type]) + ': ' : ''}<a href="#/item/${l.item.id}">${esc(l.item.name)}</a>
+      <span class="muted">${esc(itemTitle(l.item))}${briefSpecs(l.item.specs) ? ' · ' + esc(briefSpecs(l.item.specs)) : ''}</span>
+      ${badge(l.item.status)}${specs ? compatCheck(specs, l.item.specs).bad.map(w => ` <span class="tag">⚠ ${esc(w)}</span>`).join('') : ''}</span>
+    <button class="icon-btn" title="Отвязать" data-link-del="${l.id}">✕</button></li>`).join('')}</ul>`;
+}
+
+// Описание того, что произошло с зависимыми вещами при списании или удалении.
+function outcomeHtml(res, powerName) {
+  const out = [];
+  if (powerName) out.push(`<p>Привязка к узлу питания «${esc(powerName)}» снята, нагрузка пересчитана.</p>`);
+  if (res.releasedAccessories.length) {
+    out.push('<p><b>Комплектные аксессуары переведены в свободный резерв:</b></p><ul>' +
+      res.releasedAccessories.map(a => `<li><a href="#/item/${a.id}">${esc(a.name)}</a>` +
+        `${a.detachedFromName ? ` — осталось от «${esc(a.detachedFromName)}»` : ''}</li>`).join('') + '</ul>');
+  }
+  if (res.spareParts.length) {
+    out.push('<p><b>В резерве есть расходники для этого устройства.</b> Оставьте их или спишите:</p><ul>' +
+      res.spareParts.map(a => `<li><a href="#/item/${a.id}">${esc(a.name)}</a> <span class="muted">${esc(itemTitle(a))}</span></li>`).join('') + '</ul>');
+  }
+  if (!res.releasedAccessories.length && !res.spareParts.length) {
+    out.push('<p class="muted">Связанных аксессуаров и запасных расходников не было.</p>');
+  }
+  return out.join('');
+}
+
 async function renderItemCard(el, id) {
-  const i = await api.get('/items/' + id);
+  const [i, links] = await Promise.all([api.get('/items/' + id), api.get(`/items/${id}/links`)]);
+  const out = isOut(i.status);
   const row = (label, value) => (value ? `<tr><th>${esc(label)}</th><td>${value}</td></tr>` : '');
   const specs = Object.entries(i.specs || {});
+  const statusOptions = out ? STATUSES : STATUSES.filter(s => !isOut(s[0]));
 
   el.innerHTML = `
     <div class="page-head">
       <div><a href="#/items" class="muted">← Все вещи</a><h2>${esc(i.name)}</h2>
         <span class="muted">${esc(itemTitle(i))}</span></div>
       <div class="node-actions">
+        ${i.status === 'ACTIVE' && i.category === 'CONSUMABLE_PART' ? '<button class="btn primary" data-act="swap">Заменить на запасную</button>' : ''}
+        <button class="btn" data-act="copy">Дублировать</button>
         <a class="btn" href="#/item/${i.id}/edit">Изменить</a>
+        ${out ? '' : '<button class="btn danger" data-act="retire">Сломался / Списать</button>'}
         <button class="btn danger" data-act="del">Удалить</button>
       </div>
     </div>
@@ -138,7 +167,7 @@ async function renderItemCard(el, id) {
     <div class="card">
       <div class="status-row">${badge(i.status)}
         <label>Статус:
-          <select data-act="status">${STATUSES.map(s => `<option value="${s[0]}"${s[0] === i.status ? ' selected' : ''}>${esc(s[1])}</option>`).join('')}</select>
+          <select data-act="status">${statusOptions.map(s => `<option value="${s[0]}"${s[0] === i.status ? ' selected' : ''}>${esc(s[1])}</option>`).join('')}</select>
         </label></div>
       <table class="kv">
         ${row('Категория', esc(catLabel(i.category)))}
@@ -157,24 +186,105 @@ async function renderItemCard(el, id) {
     <div class="card"><h3>Характеристики</h3>
       ${specs.length ? `<table class="kv">${specs.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>`
         : '<p class="muted">Параметры не заданы.</p>'}
-    </div>`;
+    </div>
+    <div class="card"><div class="room-head"><h3>Комплектные аксессуары</h3>
+        <button class="btn" data-link-add="BUNDLE_ACCESSORY">+ Добавить</button></div>
+      ${linkListHtml(links.accessories, 'Нет. Например, зарядный блок или док-станция этого устройства.', 'accessories', i.specs)}
+      <p class="muted">При поломке, списании или удалении устройства аксессуары уйдут в «Свободный резерв».</p></div>
+    <div class="card"><div class="room-head"><h3>Совместимые расходники и детали</h3>
+        <button class="btn" data-link-add="COMPATIBLE_PART">+ Добавить</button></div>
+      ${linkListHtml(links.parts, 'Нет. Например, картридж 35 мм для смесителя или фильтр для пылесоса.', 'parts', i.specs)}</div>
+    ${links.usedBy.length ? `<div class="card"><h3>Привязано к устройствам</h3>${linkListHtml(links.usedBy, '', 'usedBy')}</div>` : ''}`;
+
+  const refresh = () => renderItemCard(el, id);
+  el.querySelector('[data-act="copy"]').onclick = () => duplicateItem(i).catch(err => toast(err.message, true));
+  const swap = el.querySelector('[data-act="swap"]');
+  if (swap) swap.onclick = () => replaceWithSpare(i, saved => (location.hash = '#/item/' + saved.id));
+
+  if (i.powerUnitId && !out) {
+    loadPlaces().then(async ({ units }) => {
+      const unit = units.find(u => u.id === i.powerUnitId);
+      if (!unit) return;
+      const other = i.status === 'ACTIVE' ? await nodeOtherWatts(unit, id) : 0;
+      el.querySelector('.page-head')?.insertAdjacentHTML('afterend',
+        warningsHtml(nodeWarnings(i.specs, i.powerWatts, unit, i.category, other)));
+    });
+  }
 
   el.querySelector('[data-act="status"]').onchange = async e => {
     try {
       await api.post(`/items/${id}/status`, { status: e.target.value });
       toast('Статус изменён');
-      renderItemCard(el, id);
     } catch (err) { toast(err.message, true); }
+    refresh();
   };
+
+  const retireBtn = el.querySelector('[data-act="retire"]');
+  if (retireBtn) retireBtn.onclick = async () => {
+    let result = null;
+    const done = await formModal({
+      title: `«${i.name}»: сломался или списать?`,
+      fields: [{ name: 'status', label: 'Новый статус', type: 'select', value: 'BROKEN',
+        options: [{ value: 'BROKEN', label: 'Сломано (лежит, но не работает)' },
+                  { value: 'ARCHIVED', label: 'Списано (выброшено или продано)' }] }],
+      submitText: 'Подтвердить',
+      onSubmit: async v => { result = await api.post(`/items/${id}/retire`, { status: v.status }); },
+    });
+    if (!done) return;
+    await infoModal({ title: 'Готово', html: outcomeHtml(result, i.powerUnitName) });
+    refresh();
+  };
+
   el.querySelector('[data-act="del"]').onclick = async () => {
     const ok = await confirmModal({
       title: `Удалить «${i.name}»?`,
-      html: '<p>Вещь будет удалена безвозвратно. Если она больше не нужна, но память о ней полезна, лучше сменить статус на «Списано».</p>',
+      html: '<p>Вещь будет удалена безвозвратно. Её комплектные аксессуары не удаляются, а попадают в свободный резерв. ' +
+        'Если память о вещи полезна, лучше списать её кнопкой «Сломался / Списать».</p>',
     });
     if (!ok) return;
-    try { await api.del('/items/' + id); toast('Вещь удалена'); location.hash = '#/items'; }
-    catch (err) { toast(err.message, true); }
+    try {
+      const res = await api.del('/items/' + id);
+      if (res && (res.releasedAccessories.length || res.spareParts.length)) {
+        await infoModal({ title: 'Вещь удалена', html: outcomeHtml(res, i.powerUnitName) });
+      } else {
+        toast('Вещь удалена');
+      }
+      location.hash = '#/items';
+    } catch (err) { toast(err.message, true); }
   };
+
+  el.querySelectorAll('[data-link-del]').forEach(b => (b.onclick = async () => {
+    try { await api.del('/item-links/' + b.dataset.linkDel); toast('Связь снята'); }
+    catch (err) { toast(err.message, true); }
+    refresh();
+  }));
+
+  el.querySelectorAll('[data-link-add]').forEach(b => (b.onclick = async () => {
+    const type = b.dataset.linkAdd;
+    const data = await api.get('/items?size=200');
+    const found = x => compatCheck(i.specs, x.specs);
+    const rank = x => (found(x).bad.length ? 2 : found(x).good.length ? 0 : 1);
+    let warned = null;
+    const options = data.content.filter(x => x.id !== id).sort((a, b) => rank(a) - rank(b)).map(x => ({
+      value: x.id,
+      label: `${['✓ ', '', '⚠ '][rank(x)]}${x.name}${itemTitle(x) ? ' (' + itemTitle(x) + ')' : ''} — ${statusInfo(x.status)[1]}`,
+    }));
+    if (!options.length) { toast('Нет других вещей для связи', true); return; }
+    const done = await formModal({
+      title: type === 'BUNDLE_ACCESSORY' ? 'Добавить комплектный аксессуар' : 'Добавить совместимый расходник или деталь',
+      fields: [{ name: 'linkedItemId', label: 'Вещь', type: 'select', value: '', options }],
+      submitText: 'Привязать',
+      onSubmit: async v => {
+        const bad = found(data.content.find(x => x.id === v.linkedItemId)).bad;
+        if (bad.length && warned !== v.linkedItemId) {
+          warned = v.linkedItemId;
+          throw new Error(`Не совпадает: ${bad.join(', ')}. Нажмите «Привязать» ещё раз, если всё равно нужно.`);
+        }
+        await api.post(`/items/${id}/links`, { linkedItemId: v.linkedItemId, type });
+      },
+    });
+    if (done) { toast('Связь добавлена'); refresh(); }
+  }));
 }
 
 // ------------------------------------------------------------------ форма
@@ -192,22 +302,27 @@ const specRow = (k = '', v = '') =>
   `<input class="spec-v" placeholder="Значение" value="${esc(v)}">` +
   `<button type="button" class="icon-btn" data-spec-del title="Убрать">✕</button></div>`;
 
-async function renderItemForm(el, id) {
+async function renderItemForm(el, id, draft = null, tabsHtml = '') {
   const [item, places] = await Promise.all([id ? api.get('/items/' + id) : null, loadPlaces()]);
-  const i = item || { category: 'OTHER', status: 'ACTIVE', specs: {} };
+  const i = item || (draft ? draftToItem(draft) : { category: 'OTHER', status: 'ACTIVE', specs: {} });
   const selOpts = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
   const powerUnits = places.units.filter(u => u.type === 'POWER_STRIP');
+  const preset = !id && places.units.find(u => u.id === new URLSearchParams(location.hash.split('?')[1]).get('place'));
+  if (preset) { i.storageUnitId = preset.id; i.roomId = preset.roomId; }
+  const formStatuses = STATUSES.filter(s => !id || isOut(i.status) || !isOut(s[0])).map(s => [s[0], s[1]]);
 
   el.innerHTML = `
     <div class="page-head"><div><a href="#/items" class="muted">← Все вещи</a>
       <h2>${id ? 'Изменить вещь' : 'Новая вещь'}</h2></div></div>
+    ${tabsHtml}${draft ? draftNoticeHtml(draft) : ''}
     <form id="item-form" class="card form-grid">
       <p class="form-error wide" hidden></p>
       ${fld('Название', 'name', inp('name', i.name, 'text', 'required'))}
+      ${id ? '' : fld('Количество', 'quantity', inp('quantity', i.quantity || 1, 'number', 'min="1" max="50"'), 'Больше 1: первая с выбранным статусом, остальные в запас. Цена — за штуку.')}
       ${fld('Бренд', 'brand', inp('brand', i.brand))}
       ${fld('Модель', 'model', inp('model', i.model))}
       ${fld('Категория', 'category', `<select name="category">${selOpts(CATEGORIES, i.category)}</select>`)}
-      ${fld('Статус', 'status', `<select name="status">${selOpts(STATUSES.map(s => [s[0], s[1]]), i.status)}</select>`)}
+      ${fld('Статус', 'status', `<select name="status">${selOpts(formStatuses, i.status)}</select>`)}
       ${fld('Комната', 'roomId', `<select name="roomId"><option value="">— не указана —</option>${selOpts(places.rooms.map(r => [r.id, r.name]), i.roomId)}</select>`)}
       ${fld('Место хранения', 'storageUnitId', '<select name="storageUnitId"></select>')}
       ${fld('Точное положение', 'locationNote', inp('locationNote', i.locationNote), 'Например: «лежит в дальнем углу»')}
@@ -231,9 +346,11 @@ async function renderItemForm(el, id) {
         <button type="button" class="btn" id="spec-add">+ Параметр</button>
         <small class="field-error" data-err="specs" hidden></small>
       </div>
+      <div class="wide" id="compat"></div>
       <div class="actions wide">
         <a class="btn" href="${id ? '#/item/' + id : '#/items'}">Отмена</a>
         <button class="btn primary">${id ? 'Сохранить' : 'Добавить'}</button>
+        ${id ? '' : '<button class="btn" name="again">Сохранить и добавить ещё</button>'}
       </div>
     </form>`;
 
@@ -276,6 +393,20 @@ async function renderItemForm(el, id) {
     if (chip) addSpec(chip.dataset.hint);
   };
 
+  const others = new Map();
+  const formWarnings = async () => {
+    const specs = {};
+    rows.querySelectorAll('.spec-row').forEach(r => (specs[r.querySelector('.spec-k').value] = r.querySelector('.spec-v').value));
+    const unit = places.units.find(u => u.id === form.elements.powerUnitId.value);
+    if (!unit || ['BROKEN', 'ARCHIVED'].includes(form.elements.status.value)) return [];
+    if (!others.has(unit.id)) others.set(unit.id, await nodeOtherWatts(unit, id));
+    const other = form.elements.status.value === 'ACTIVE' ? others.get(unit.id) : 0;
+    return nodeWarnings(specs, Number(form.elements.powerWatts.value), unit, catSel.value, other);
+  };
+  const check = async () => { form.querySelector('#compat').innerHTML = warningsHtml(await formWarnings()); };
+  form.oninput = form.onchange = check;
+  check();
+
   form.onsubmit = async e => {
     e.preventDefault();
     form.querySelectorAll('.field-error').forEach(x => (x.hidden = true));
@@ -296,10 +427,24 @@ async function renderItemForm(el, id) {
       purchaseDate: txt(v('purchaseDate')), price: num(v('price')), store: txt(v('store')),
       warrantyUntil: txt(v('warrantyUntil')), productUrl: txt(v('productUrl')), specs,
     };
+    others.clear();
+    const warnings = await formWarnings();
+    if (warnings.length && !(await confirmModal({ title: 'Возможна несовместимость', html: warningsHtml(warnings), confirmText: 'Всё равно сохранить' }))) return;
     try {
-      const saved = id ? await api.put('/items/' + id, payload) : await api.post('/items', payload);
-      toast(id ? 'Вещь сохранена' : 'Вещь добавлена');
-      location.hash = '#/item/' + saved.id;
+      let saved;
+      if (id) saved = await api.put('/items/' + id, payload);
+      else {
+        const qty = Math.min(50, Math.max(1, Number(v('quantity')) || 1));
+        for (let k = 0; k < qty; k++) {
+          const one = form.dataset.created ? { ...payload, status: 'SPARE', powerUnitId: null } : payload;
+          saved = await api.post('/items', one);
+          form.dataset.created = '1';
+          form.elements.quantity.value = qty - k - 1 || 1;   // при сбое повтор создаст только остаток
+        }
+      }
+      toast(id ? 'Вещь сохранена' : 'Добавлено');
+      if (e.submitter?.name === 'again') { delete form.dataset.created; form.elements.name.select(); }
+      else location.hash = '#/item/' + saved.id;
     } catch (err) {
       let shown = false;
       for (const [name, msg] of Object.entries(err.fieldErrors || {})) {

@@ -13,12 +13,14 @@ import ru.homeinventory.storage.StorageUnitRepository;
 
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -27,6 +29,7 @@ class ItemServiceImplTest {
     @Mock ItemRepository items;
     @Mock StorageUnitRepository units;
     @Mock RoomRepository rooms;
+    @Mock RetirementService retirement;
     @InjectMocks ItemServiceImpl service;
 
     private static StorageUnit unit(UUID id, UUID roomId, StorageType type) {
@@ -111,5 +114,85 @@ class ItemServiceImplTest {
         Map<String, String> raw = new LinkedHashMap<>();
         for (int i = 0; i <= ItemServiceImpl.MAX_SPECS; i++) raw.put("k" + i, "v");
         assertThrows(BadRequestException.class, () -> ItemServiceImpl.normalizeSpecs(raw));
+    }
+
+    private static Item existing(ItemStatus status) {
+        Item i = new Item();
+        i.setId(UUID.randomUUID());
+        i.setName("Дрель");
+        i.setCategory(ItemCategory.APPLIANCE);
+        i.setStatus(status);
+        return i;
+    }
+
+    @Test
+    void retireRejectsNonOutOfServiceTarget() {
+        assertThrows(BadRequestException.class, () -> service.retire(UUID.randomUUID(), ItemStatus.ACTIVE));
+    }
+
+    @Test
+    void retireReleasesDependentsAndDetachesPower() {
+        Item device = existing(ItemStatus.ACTIVE);
+        device.setPowerUnitId(UUID.randomUUID());
+        Item charger = existing(ItemStatus.SPARE);
+        charger.setName("Зарядка");
+        when(items.findById(device.getId())).thenReturn(Optional.of(device));
+        when(retirement.releaseDependents(device)).thenReturn(new RetirementOutcome(List.of(charger), List.of()));
+        when(items.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        RetireResult res = service.retire(device.getId(), ItemStatus.BROKEN);
+
+        assertEquals(ItemStatus.BROKEN, res.item().status());
+        assertNull(res.item().powerUnitId());
+        assertEquals(1, res.releasedAccessories().size());
+        assertEquals("Зарядка", res.releasedAccessories().get(0).name());
+    }
+
+    @Test
+    void retireOfAlreadyBrokenItemDoesNotReleaseAgain() {
+        Item device = existing(ItemStatus.BROKEN);
+        when(items.findById(device.getId())).thenReturn(Optional.of(device));
+        when(items.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        RetireResult res = service.retire(device.getId(), ItemStatus.ARCHIVED);
+
+        assertEquals(ItemStatus.ARCHIVED, res.item().status());
+        org.mockito.Mockito.verifyNoInteractions(retirement);
+    }
+
+    @Test
+    void changeStatusToBrokenGoesThroughRetirement() {
+        Item device = existing(ItemStatus.ACTIVE);
+        when(items.findById(device.getId())).thenReturn(Optional.of(device));
+        when(retirement.releaseDependents(device)).thenReturn(new RetirementOutcome(List.of(), List.of()));
+        when(items.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        ItemResponse res = service.changeStatus(device.getId(), ItemStatus.BROKEN);
+
+        assertEquals(ItemStatus.BROKEN, res.status());
+        verify(retirement).releaseDependents(device);
+    }
+
+    @Test
+    void updateRejectsTransitionToBroken() {
+        Item device = existing(ItemStatus.ACTIVE);
+        when(items.findById(device.getId())).thenReturn(Optional.of(device));
+
+        assertThrows(BadRequestException.class, () -> service.update(device.getId(),
+                req(null, null, null, ItemStatus.BROKEN, null, null, null)));
+    }
+
+    @Test
+    void deleteReleasesDependentsBeforeRemoving() {
+        Item device = existing(ItemStatus.ACTIVE);
+        when(items.findById(device.getId())).thenReturn(Optional.of(device));
+        when(retirement.releaseDependents(device)).thenReturn(new RetirementOutcome(List.of(), List.of()));
+
+        ItemDeleteResult res = service.delete(device.getId());
+
+        assertEquals(0, res.releasedAccessories().size());
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(retirement, items);
+        order.verify(retirement).releaseDependents(device);
+        order.verify(items).delete(device);
     }
 }

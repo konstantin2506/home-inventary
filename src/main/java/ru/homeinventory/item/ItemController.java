@@ -46,14 +46,20 @@ public class ItemController {
         return service.changeStatus(id, request.status());
     }
 
+    /** «Сломался / Списать»: тело {"status": "BROKEN" | "ARCHIVED"}. */
+    @PostMapping("/{id}/retire")
+    public RetireResult retire(@PathVariable UUID id, @Valid @RequestBody StatusRequest request) {
+        return service.retire(id, request.status());
+    }
+
     @PostMapping("/{id}/place")
     public ItemResponse place(@PathVariable UUID id, @RequestBody PlaceRequest request) {
         return service.place(id, request.storageUnitId());
     }
 
+    /** 200 с описанием освобождённых аксессуаров и запасных расходников. */
     @DeleteMapping("/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable UUID id) {
-        service.delete(id);
+    public ItemDeleteResult delete(@PathVariable UUID id) {
+        return service.delete(id);
     }
 }

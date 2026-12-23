@@ -1,0 +1,6 @@
+# Демо-данные: docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+# Загрузятся только если в базе ещё нет комнат.
+services:
+  app:
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
